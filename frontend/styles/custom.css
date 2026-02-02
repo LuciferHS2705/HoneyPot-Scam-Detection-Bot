@@ -1,0 +1,197 @@
+/* Custom CSS for the Honeypot Dashboard */
+
+/* Main container styling */
+.main {
+    padding: 1rem;
+}
+
+/* Chat message styling */
+.chat-message {
+    padding: 1rem;
+    border-radius: 0.75rem;
+    margin-bottom: 0.75rem;
+    max-width: 85%;
+    animation: fadeIn 0.3s ease-in;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.scammer-message {
+    background: linear-gradient(135deg, #ff6b6b 0%, #ee5a5a 100%);
+    color: white;
+    margin-right: auto;
+    border-bottom-left-radius: 0.25rem;
+}
+
+.agent-message {
+    background: linear-gradient(135deg, #4ecdc4 0%, #45b7aa 100%);
+    color: white;
+    margin-left: auto;
+    border-bottom-right-radius: 0.25rem;
+}
+
+/* Risk score display */
+.risk-critical {
+    background: linear-gradient(135deg, #dc3545 0%, #c82333 100%);
+    color: white;
+    padding: 1rem;
+    border-radius: 0.75rem;
+    text-align: center;
+}
+
+.risk-high {
+    background: linear-gradient(135deg, #fd7e14 0%, #e66a00 100%);
+    color: white;
+    padding: 1rem;
+    border-radius: 0.75rem;
+    text-align: center;
+}
+
+.risk-medium {
+    background: linear-gradient(135deg, #ffc107 0%, #e6a800 100%);
+    color: #1a1a1a;
+    padding: 1rem;
+    border-radius: 0.75rem;
+    text-align: center;
+}
+
+.risk-low {
+    background: linear-gradient(135deg, #28a745 0%, #218838 100%);
+    color: white;
+    padding: 1rem;
+    border-radius: 0.75rem;
+    text-align: center;
+}
+
+/* Indicator cards */
+.indicator-card {
+    background: #f8f9fa;
+    border-left: 4px solid;
+    padding: 0.75rem;
+    margin-bottom: 0.5rem;
+    border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.indicator-phone {
+    border-color: #007bff;
+}
+
+.indicator-upi {
+    border-color: #6f42c1;
+}
+
+.indicator-url {
+    border-color: #dc3545;
+}
+
+.indicator-email {
+    border-color: #17a2b8;
+}
+
+/* Strategy badges */
+.strategy-badge {
+    display: inline-block;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.strategy-engage {
+    background: #28a745;
+    color: white;
+}
+
+.strategy-stall {
+    background: #ffc107;
+    color: #1a1a1a;
+}
+
+.strategy-deflect {
+    background: #17a2b8;
+    color: white;
+}
+
+.strategy-clarify {
+    background: #6f42c1;
+    color: white;
+}
+
+.strategy-caution {
+    background: #fd7e14;
+    color: white;
+}
+
+/* Header styling */
+.dashboard-header {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 1.5rem;
+    border-radius: 0.75rem;
+    margin-bottom: 1.5rem;
+    text-align: center;
+}
+
+/* Status indicator */
+.status-active {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    background: #28a745;
+    border-radius: 50%;
+    animation: pulse 1.5s infinite;
+}
+
+@keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(40, 167, 69, 0.7); }
+    70% { box-shadow: 0 0 0 10px rgba(40, 167, 69, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(40, 167, 69, 0); }
+}
+
+/* Metric cards */
+.metric-card {
+    background: white;
+    border-radius: 0.75rem;
+    padding: 1rem;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    text-align: center;
+}
+
+.metric-value {
+    font-size: 2rem;
+    font-weight: 700;
+    color: #333;
+}
+
+.metric-label {
+    font-size: 0.875rem;
+    color: #666;
+}
+
+/* Explanation list */
+.explanation-item {
+    background: #fff;
+    border: 1px solid #e9ecef;
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+    margin-bottom: 0.5rem;
+}
+
+.explanation-factor {
+    font-weight: 600;
+    color: #333;
+}
+
+.explanation-desc {
+    font-size: 0.875rem;
+    color: #666;
+}
+
+.explanation-score {
+    color: #dc3545;
+    font-weight: 600;
+}
