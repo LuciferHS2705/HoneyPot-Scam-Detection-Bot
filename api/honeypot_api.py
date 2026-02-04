@@ -5,7 +5,7 @@ Main endpoint: POST /api/honeypot
 Handles scam detection, agent conversation, and intelligence extraction.
 """
 
-from fastapi import APIRouter, HTTPException, Header, Request
+from fastapi import APIRouter, HTTPException, Header, Request, Body
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict
 from datetime import datetime
@@ -157,9 +157,9 @@ def update_session_tracker(session_id: str, scam_detected: bool, message_count: 
 
 # === Main Endpoint ===
 
-@router.post("/honeypot", response_model=HoneypotResponse)
+@router.post("/honeypot")
 async def honeypot_endpoint(
-    request: Optional[HoneypotRequest] = None,
+    payload: Optional[HoneypotRequest] = Body(default=None),
     x_api_key: Optional[str] = Header(None)
 ):
     """
@@ -179,20 +179,21 @@ async def honeypot_endpoint(
     Returns:
         HoneypotResponse with agent reply and extracted intelligence
     """
-    # API Key validation
+    # API Key validation (enforced first)
     expected_api_key = os.getenv("HONEYPOT_API_KEY", "dev-api-key-12345")
     if x_api_key != expected_api_key:
         raise HTTPException(status_code=401, detail="Invalid API key")
     
-    # Handle empty body (health check or testing)
-    if request is None:
-        return HoneypotResponse(
-            status="success",
-            scamDetected=False,
-            agentReply="Honeypot endpoint is reachable and authenticated",
-            extractedIntelligence=ExtractedIntelligenceModel(),
-            sessionId="health-check"
-        )
+    # Handle empty body (GUVI tester health check)
+    if payload is None:
+        return {
+            "status": "success",
+            "message": "Honeypot endpoint reachable and authenticated"
+        }
+    
+    # From here on, payload is guaranteed to be HoneypotRequest
+    request = payload
+
 
     
     # Validate sender is scammer
