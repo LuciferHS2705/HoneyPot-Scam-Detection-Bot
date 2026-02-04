@@ -57,6 +57,16 @@ class Settings(BaseSettings):
         default=4.0,
         description="Maximum delay before agent response (seconds)"
     )
+
+    # GUVI Hackathon Settings
+    honeypot_api_key: str = Field(
+        default="dev-api-key-12345",
+        description="API key for securing the honeypot endpoint"
+    )
+    guvi_callback_url: str = Field(
+        default="https://hackathon.guvi.in/api/updateHoneyPotFinalResult",
+        description="GUVI callback URL"
+    )
     
     # Paths
     @property

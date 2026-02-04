@@ -12,6 +12,7 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 from backend.api.routes import router
+from api.honeypot_api import router as honeypot_router
 from backend.database import init_database
 
 # Initialize FastAPI app
@@ -70,7 +71,9 @@ async def root():
 
 
 # Include API routes
-app.include_router(router)
+app.include_router(router)  # Original backend routes
+app.include_router(honeypot_router)  # GUVI-compliant honeypot API
+
 
 
 if __name__ == "__main__":
