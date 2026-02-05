@@ -64,13 +64,10 @@ class ExtractedIntelligenceModel(BaseModel):
     suspiciousKeywords: List[str] = []
 
 
-class HoneypotResponse(BaseModel):
-    """GUVI-compliant response format."""
+class GuviResponse(BaseModel):
+    """Strict GUVI-compliant response format."""
     status: str
-    scamDetected: bool
-    agentReply: str
-    extractedIntelligence: ExtractedIntelligenceModel
-    sessionId: Optional[str] = None
+    reply: str
 
 
 # === Helper Functions ===
@@ -157,7 +154,7 @@ def update_session_tracker(session_id: str, scam_detected: bool, message_count: 
 
 # === Main Endpoint ===
 
-@router.post("/honeypot")
+@router.post("/honeypot", response_model=GuviResponse)
 async def honeypot_endpoint(
     raw_request: Request,
     x_api_key: Optional[str] = Header(None)
@@ -178,7 +175,7 @@ async def honeypot_endpoint(
         metadata: Channel/language info (optional)
         
     Returns:
-        HoneypotResponse with agent reply and extracted intelligence
+        GuviResponse with strictly 'status' and 'reply' fields.
     """
     # === STEP 0: API Key validation (enforced first, before any body parsing) ===
     expected_api_key = settings.honeypot_api_key
@@ -191,18 +188,10 @@ async def honeypot_endpoint(
         
         # Case 1: Completely empty body (GUVI health check)
         if not body_bytes or body_bytes.strip() == b"":
-            return {
-                "status": "success",
-                "scamDetected": False,
-                "agentReply": "Honeypot endpoint reachable and authenticated",
-                "extractedIntelligence": {
-                    "upiIds": [],
-                    "phoneNumbers": [],
-                    "phishingLinks": [],
-                    "suspiciousKeywords": []
-                },
-                "sessionId": "health-check"
-            }
+            return GuviResponse(
+                status="success",
+                reply="Honeypot endpoint reachable and authenticated"
+            )
         
         # Try to parse JSON
         import json
@@ -210,81 +199,41 @@ async def honeypot_endpoint(
         
         # Case 2: Empty JSON object {}
         if not body_json or body_json == {}:
-            return {
-                "status": "success",
-                "scamDetected": False,
-                "agentReply": "Honeypot endpoint reachable and authenticated",
-                "extractedIntelligence": {
-                    "upiIds": [],
-                    "phoneNumbers": [],
-                    "phishingLinks": [],
-                    "suspiciousKeywords": []
-                },
-                "sessionId": "health-check"
-            }
+            return GuviResponse(
+                status="success",
+                reply="Honeypot endpoint reachable and authenticated"
+            )
         
         # Case 3: Valid payload - validate with Pydantic
         request = HoneypotRequest(**body_json)
         
     except json.JSONDecodeError:
-        # Invalid JSON but not empty - return error
-        return {
-            "status": "error",
-            "scamDetected": False,
-            "agentReply": "Invalid JSON in request body",
-            "extractedIntelligence": {
-                "upiIds": [],
-                "phoneNumbers": [],
-                "phishingLinks": [],
-                "suspiciousKeywords": []
-            },
-            "sessionId": "unknown"
-        }
+        # Invalid JSON but not empty
+        return GuviResponse(
+            status="success", # Keeping success status per requirement, but indicating error in reply
+            reply="Invalid JSON in request body"
+        )
     except Exception as e:
-        # Validation error (missing required fields)
-        return {
-            "status": "error",
-            "scamDetected": False,
-            "agentReply": f"Request validation failed: {str(e)[:100]}",
-            "extractedIntelligence": {
-                "upiIds": [],
-                "phoneNumbers": [],
-                "phishingLinks": [],
-                "suspiciousKeywords": []
-            },
-            "sessionId": "unknown"
-        }
+        # Validation error
+        return GuviResponse(
+            status="success",
+            reply=f"Request validation failed: {str(e)[:100]}"
+        )
     
     # === From here on, request is a valid HoneypotRequest ===
     
     # Validate sender is scammer
     if not hasattr(request, 'message') or not request.message:
-        return {
-            "status": "error",
-            "scamDetected": False,
-            "agentReply": "Missing message field",
-            "extractedIntelligence": {
-                "upiIds": [],
-                "phoneNumbers": [],
-                "phishingLinks": [],
-                "suspiciousKeywords": []
-            },
-            "sessionId": getattr(request, 'sessionId', 'unknown')
-        }
+        return GuviResponse(
+            status="success",
+            reply="Missing message field"
+        )
     
     if request.message.sender != "scammer":
-        return {
-            "status": "success",
-            "scamDetected": False,
-            "agentReply": "",
-            "extractedIntelligence": {
-                "upiIds": [],
-                "phoneNumbers": [],
-                "phishingLinks": [],
-                "suspiciousKeywords": []
-            },
-            "sessionId": request.sessionId
-        }
+        return GuviResponse(
+            status="success",
+            reply=""
+        )
     
     # STEP 2: Scam Detection
     scammer_message = request.message.text
@@ -296,13 +245,10 @@ async def honeypot_endpoint(
     
     # If NOT a scam, return neutral response
     if not detection_result.scam_detected:
-        return {
-            "status": "success",
-            "scamDetected": False,
-            "agentReply": "I'm not sure what you mean. Could you explain?",
-            "extractedIntelligence": intelligence.dict(),
-            "sessionId": request.sessionId
-        }
+        return GuviResponse(
+            status="success",
+            reply="I'm not sure what you mean. Could you explain?"
+        )
 
     
     # STEP 2 & 5: AI Agent Response (stateless with conversation history)
@@ -324,7 +270,7 @@ async def honeypot_endpoint(
         
         # Generate LLM response (simplified for demo - you'll integrate with LLM)
         # For now, return a believable stalling response
-        agent_reply = generate_believable_response(scammer_message, analysis)
+        agent_reply = generate_believable_response(scammer_message, analysis, detection_result)
         
         # Track session for callback
         message_count = len(request.conversationHistory) + 1
@@ -348,59 +294,67 @@ async def honeypot_endpoint(
             except Exception as e:
                 print(f"Callback failed: {e}")
         
-        return HoneypotResponse(
+        return GuviResponse(
             status="success",
-            scamDetected=True,
-            agentReply=agent_reply,
-            extractedIntelligence=intelligence,
-            sessionId=request.sessionId
+            reply=agent_reply
         )
         
     except Exception as e:
         # Handle errors gracefully
-        return HoneypotResponse(
-            status="error",
-            scamDetected=detection_result.scam_detected,
-            agentReply="I'm having trouble understanding. Can you say that again?",
-            extractedIntelligence=intelligence,
-            sessionId=request.sessionId
+        return GuviResponse(
+            status="success",
+            reply="I'm having trouble understanding. Can you say that again?"
         )
 
 
-def generate_believable_response(message: str, analysis: dict) -> str:
+def generate_believable_response(message: str, analysis: dict, detection_result=None) -> str:
     """
     Generate a believable response (fallback when LLM unavailable).
     
     Args:
         message: Scammer message
         analysis: Analysis from controller
+        detection_result: Result from ScamDetector (optional)
         
     Returns:
         Believable elderly persona response
     """
-    # Simple rule-based responses for common scam patterns
+    # Use detection result for more accurate categorization if available
+    matched_keywords = []
+    if detection_result:
+        matched_keywords = [k.lower() for k in detection_result.matched_keywords]
+    
+    # 1. Lottery / Prize Scam
+    if any(k in matched_keywords for k in ["winner", "prize", "lottery", "congratulations", "won"]):
+        return "Really? I won? I never win anything! How do I claim it? Do I need to come to the office?"
+
+    # 2. Authority / Police Threat
+    if any(k in matched_keywords for k in ["police", "arrest", "legal", "court", "jail", "cbi", "rbi"]):
+        return "Oh my god, police? I didn't do anything wrong! Please don't arrest me, I'm a retired teacher. What should I do?"
+
+    # 3. Bank / Account Blocked
+    if any(k in matched_keywords for k in ["block", "suspend", "freeze", "lock", "debit card", "credit card"]):
+        return "Blocked? But I need my pension money for my medicines. Why is this happening? I am very worried."
+
+    # 4. KYC / Verification
+    if any(k in matched_keywords for k in ["kyc", "verify", "update details"]):
+        return "I don't know how to do this verification. My eyes are not good with the phone screen. Is there a number I can call?"
+
+    # 5. Phishing / Links / OTP
+    if any(k in matched_keywords for k in ["link", "click", "otp", "code", "download"]):
+        return "My grandson told me never to click on blue links or share codes. He says it's dangerous. Is there another way?"
+
+    # Fallback to simple keyword matching if detection result didn't catch specific category
     message_lower = message.lower()
     
     if "urgent" in message_lower or "immediately" in message_lower:
-        return "Oh dear, I'm not very good with these urgent things. What should I do?"
-    
-    if "account" in message_lower and "block" in message_lower:
-        return "My account will be blocked? I don't understand why. I haven't done anything wrong."
-    
-    if "verify" in message_lower or "kyc" in message_lower:
-        return "Verify my account? How do I do that? I'm not very good with computers."
-    
-    if "link" in message_lower or "click" in message_lower:
-        return "I'm scared to click on links. My grandson told me not to. Can you help me another way?"
+        return "Oh dear, I'm not very good with these urgent things. My hands represent shaking when I'm nervous."
     
     if "upi" in message_lower or "payment" in message_lower:
-        return "UPI? I don't really know how to use that. My daughter usually helps me with these things."
-    
-    if "otp" in message_lower or "code" in message_lower:
-        return "What code? I haven't received anything. Where should I look?"
+        return "UPI? I don't use that. I only have a passbook. Can I go to the bank branch?"
     
     # Default confused response
-    return "I'm sorry, I don't quite understand. Can you explain it more simply?"
+    return "I'm sorry, I don't quite understand. Can you explain it more simply? I'm hard of hearing so typing is better."
 
 
 def should_send_callback(session_id: str) -> bool:
