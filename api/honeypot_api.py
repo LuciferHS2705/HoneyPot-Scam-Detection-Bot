@@ -159,18 +159,19 @@ def update_session_tracker(session_id: str, scam_detected: bool, message_count: 
 
 @router.post("/honeypot")
 async def honeypot_endpoint(
-    payload: Optional[HoneypotRequest] = Body(default=None),
+    raw_request: Request,
     x_api_key: Optional[str] = Header(None)
 ):
     """
     Main GUVI-compliant honeypot endpoint.
     
     Processes incoming scam messages and returns agent responses with intelligence.
+    Handles empty POST requests gracefully for health checks.
     
     Headers:
         x-api-key: API key for authentication
         
-    Request Body:
+    Request Body (optional):
         sessionId: Unique session identifier
         message: Current message from scammer
         conversationHistory: Previous messages (optional)
@@ -179,34 +180,113 @@ async def honeypot_endpoint(
     Returns:
         HoneypotResponse with agent reply and extracted intelligence
     """
-    # API Key validation (enforced first)
-    expected_api_key = os.getenv("HONEYPOT_API_KEY", "dev-api-key-12345")
+    # === STEP 0: API Key validation (enforced first, before any body parsing) ===
+    expected_api_key = settings.honeypot_api_key
     if x_api_key != expected_api_key:
         raise HTTPException(status_code=401, detail="Invalid API key")
     
-    # Handle empty body (GUVI tester health check)
-    if payload is None:
+    # === STEP 1: Parse request body safely ===
+    try:
+        body_bytes = await raw_request.body()
+        
+        # Case 1: Completely empty body (GUVI health check)
+        if not body_bytes or body_bytes.strip() == b"":
+            return {
+                "status": "success",
+                "scamDetected": False,
+                "agentReply": "Honeypot endpoint reachable and authenticated",
+                "extractedIntelligence": {
+                    "upiIds": [],
+                    "phoneNumbers": [],
+                    "phishingLinks": [],
+                    "suspiciousKeywords": []
+                },
+                "sessionId": "health-check"
+            }
+        
+        # Try to parse JSON
+        import json
+        body_json = json.loads(body_bytes)
+        
+        # Case 2: Empty JSON object {}
+        if not body_json or body_json == {}:
+            return {
+                "status": "success",
+                "scamDetected": False,
+                "agentReply": "Honeypot endpoint reachable and authenticated",
+                "extractedIntelligence": {
+                    "upiIds": [],
+                    "phoneNumbers": [],
+                    "phishingLinks": [],
+                    "suspiciousKeywords": []
+                },
+                "sessionId": "health-check"
+            }
+        
+        # Case 3: Valid payload - validate with Pydantic
+        request = HoneypotRequest(**body_json)
+        
+    except json.JSONDecodeError:
+        # Invalid JSON but not empty - return error
         return {
-            "status": "success",
-            "message": "Honeypot endpoint reachable and authenticated"
+            "status": "error",
+            "scamDetected": False,
+            "agentReply": "Invalid JSON in request body",
+            "extractedIntelligence": {
+                "upiIds": [],
+                "phoneNumbers": [],
+                "phishingLinks": [],
+                "suspiciousKeywords": []
+            },
+            "sessionId": "unknown"
+        }
+    except Exception as e:
+        # Validation error (missing required fields)
+        return {
+            "status": "error",
+            "scamDetected": False,
+            "agentReply": f"Request validation failed: {str(e)[:100]}",
+            "extractedIntelligence": {
+                "upiIds": [],
+                "phoneNumbers": [],
+                "phishingLinks": [],
+                "suspiciousKeywords": []
+            },
+            "sessionId": "unknown"
         }
     
-    # From here on, payload is guaranteed to be HoneypotRequest
-    request = payload
-
-
+    # === From here on, request is a valid HoneypotRequest ===
     
     # Validate sender is scammer
-    if request.message.sender != "scammer":
-        return HoneypotResponse(
-            status="error",
-            scamDetected=False,
-            agentReply="",
-            extractedIntelligence=ExtractedIntelligenceModel(),
-            sessionId=request.sessionId
-        )
+    if not hasattr(request, 'message') or not request.message:
+        return {
+            "status": "error",
+            "scamDetected": False,
+            "agentReply": "Missing message field",
+            "extractedIntelligence": {
+                "upiIds": [],
+                "phoneNumbers": [],
+                "phishingLinks": [],
+                "suspiciousKeywords": []
+            },
+            "sessionId": getattr(request, 'sessionId', 'unknown')
+        }
     
-    # STEP 1: Scam Detection
+    if request.message.sender != "scammer":
+        return {
+            "status": "success",
+            "scamDetected": False,
+            "agentReply": "",
+            "extractedIntelligence": {
+                "upiIds": [],
+                "phoneNumbers": [],
+                "phishingLinks": [],
+                "suspiciousKeywords": []
+            },
+            "sessionId": request.sessionId
+        }
+    
+    # STEP 2: Scam Detection
     scammer_message = request.message.text
     detection_result = scam_detector.detect(scammer_message)
     
@@ -216,13 +296,14 @@ async def honeypot_endpoint(
     
     # If NOT a scam, return neutral response
     if not detection_result.scam_detected:
-        return HoneypotResponse(
-            status="success",
-            scamDetected=False,
-            agentReply="I'm not sure what you mean. Could you explain?",
-            extractedIntelligence=intelligence,
-            sessionId=request.sessionId
-        )
+        return {
+            "status": "success",
+            "scamDetected": False,
+            "agentReply": "I'm not sure what you mean. Could you explain?",
+            "extractedIntelligence": intelligence.dict(),
+            "sessionId": request.sessionId
+        }
+
     
     # STEP 2 & 5: AI Agent Response (stateless with conversation history)
     try:
