@@ -6,7 +6,7 @@ Handles scam detection, agent conversation, and intelligence extraction.
 """
 
 from fastapi import APIRouter, HTTPException, Header, Request, Body
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List, Dict
 from datetime import datetime
 import sys
@@ -38,7 +38,18 @@ class MessageModel(BaseModel):
     """Message structure from GUVI."""
     sender: str  # "scammer" or "agent"
     text: str
-    timestamp: str  # ISO-8601
+    timestamp: str | int | float  # Accepts ISO-8601 string or epoch milliseconds/seconds
+    
+    @field_validator('timestamp', mode='before')
+    @classmethod
+    def normalize_timestamp(cls, v):
+        """Convert numeric timestamps to ISO-8601 string."""
+        if isinstance(v, (int, float)):
+            # Assume milliseconds if > 10 digits, otherwise seconds
+            if v > 10_000_000_000:
+                v = v / 1000  # Convert ms to seconds
+            return datetime.utcfromtimestamp(v).isoformat() + "Z"
+        return v
 
 
 class MetadataModel(BaseModel):
