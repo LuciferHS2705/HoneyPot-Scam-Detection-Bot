@@ -279,12 +279,17 @@ async def honeypot_endpoint(
         # Process message through agent
         prompt, analysis = controller.process_incoming_message(scammer_message)
         
-        # Generate LLM response (simplified for demo - you'll integrate with LLM)
-        # For now, return a believable stalling response
-        agent_reply = generate_believable_response(scammer_message, analysis, detection_result)
+        # Generate stage-aware, non-repetitive response
+        message_count = len(request.conversationHistory) + 1
+        agent_reply = generate_believable_response(
+            scammer_message, 
+            analysis, 
+            detection_result,
+            session_id=request.sessionId,
+            message_count=message_count
+        )
         
         # Track session for callback
-        message_count = len(request.conversationHistory) + 1
         update_session_tracker(request.sessionId, True, message_count)
         
         # STEP 6: Trigger GUVI callback if threshold met
@@ -318,54 +323,207 @@ async def honeypot_endpoint(
         )
 
 
-def generate_believable_response(message: str, analysis: dict, detection_result=None) -> str:
+def generate_believable_response(message: str, analysis: dict, detection_result=None, session_id: str = None, message_count: int = 1) -> str:
     """
-    Generate a believable response (fallback when LLM unavailable).
+    Generate a stage-aware, non-repetitive response using elderly persona.
+    
+    Uses conversation stage to determine response tone and prevents repetition
+    by tracking last reply per session.
     
     Args:
         message: Scammer message
         analysis: Analysis from controller
         detection_result: Result from ScamDetector (optional)
+        session_id: Session ID for anti-repetition tracking
+        message_count: Number of messages exchanged (determines stage)
         
     Returns:
         Believable elderly persona response
     """
-    # Use detection result for more accurate categorization if available
+    import random
+    
+    # === RESPONSE POOLS BY CONVERSATION STAGE ===
+    
+    # Stage 1 (0-2 messages): Confusion / uncertainty
+    CONFUSION_RESPONSES = [
+        "I don't understand... is this from my bank branch?",
+        "I am not very good with phone messages, can you explain slowly?",
+        "Who is this? I don't recognize this number.",
+        "Sorry, my eyes are weak. What are you saying?",
+        "Is this about my SBI account? I don't understand technical things.",
+        "I didn't get that. Can you type in Hindi also?",
+        "What do you mean? I am getting confused now.",
+        "Is this some government office calling? Please speak clearly."
+    ]
+    
+    # Stage 2 (3-5 messages): Anxiety / seeking reassurance
+    ANXIETY_RESPONSES = [
+        "Oh no, will my pension stop also?",
+        "I am getting worried now, what should I do first?",
+        "Please don't tell me I did something wrong. I am very careful with money.",
+        "My heart is beating fast now. Is this very serious?",
+        "Should I call my son? He works in IT company.",
+        "I am feeling scared now. What will happen to my savings?",
+        "Oh god, I am a retired teacher. I don't have much money left.",
+        "Please help me. I don't want any trouble with the bank."
+    ]
+    
+    # Stage 3 (6-8 messages): Delay tactics
+    DELAY_RESPONSES = [
+        "My phone battery is low, let me charge it first.",
+        "I need to find my bank papers, please wait.",
+        "Wait, someone is at the door. I will come back.",
+        "Let me put on my reading glasses, I can't see properly.",
+        "I need to ask my neighbor aunty, she knows these things.",
+        "Can you wait 10 minutes? I need to take my BP medicine.",
+        "The network is very bad here. Can I call you back?",
+        "Let me write this down on paper, I forget things easily."
+    ]
+    
+    # Stage 4 (9+ messages): Deflection / external dependency
+    DEFLECTION_RESPONSES = [
+        "My son handles bank work, he will come home in evening.",
+        "Should I go to the SBI branch instead? It's nearby.",
+        "I think I should call my nephew. He studied computers.",
+        "Let me ask the bank manager directly. I know him personally.",
+        "My daughter-in-law is coming tomorrow, she will help me.",
+        "I will go to the cyber cafe, the boy there helps me with internet.",
+        "Can I come to your office? I don't trust phone for money matters.",
+        "Let me talk to my retired friends first. They may know about this."
+    ]
+    
+    # === SCAM-TYPE SPECIFIC RESPONSES ===
+    
+    LOTTERY_RESPONSES = [
+        "Really? I won? I never win anything! How do I claim it?",
+        "But I never bought any lottery ticket... are you sure?",
+        "Prize money? Is this from that Kaun Banega Crorepati show?",
+        "My name came in lucky draw? Which one? I don't remember entering.",
+        "Oh wonderful! But why does a prize need my bank details?"
+    ]
+    
+    AUTHORITY_RESPONSES = [
+        "Oh my god, police? I didn't do anything wrong! Please don't arrest me.",
+        "CBI? But I am just a retired teacher. I only have pension.",
+        "Legal case? There must be some mistake. I am a simple person.",
+        "Please sir, I am 65 years old. I never did anything illegal.",
+        "Arrest warrant? I have never even got a traffic challan in my life!"
+    ]
+    
+    BANK_BLOCK_RESPONSES = [
+        "Blocked? But I need my pension money for my medicines!",
+        "Why is my account suspended? I didn't do anything wrong.",
+        "Please don't block it. My daughter's school fees are pending.",
+        "But I just withdrew money yesterday and it was working fine.",
+        "Account frozen? Oh god, my husband's medical bills are due!"
+    ]
+    
+    KYC_RESPONSES = [
+        "I don't know how to do this verification. Is there a number I can call?",
+        "KYC? I did that already when I opened the account 20 years back.",
+        "My eyes are not good for phone screen. Can I do at branch?",
+        "Update details? But nothing has changed. Same address, same phone.",
+        "Aadhaar linking? My grandson did that already I think."
+    ]
+    
+    LINK_OTP_RESPONSES = [
+        "My grandson told me never to click on blue links. Is there another way?",
+        "OTP? I am scared to share codes. Can't you do from your side?",
+        "Link is not opening on my phone. This Jio network is very slow.",
+        "I don't click links, last time my phone got virus from WhatsApp.",
+        "What is OTP? That 4 number code? Let me find where it comes."
+    ]
+    
+    # === DETERMINE CONVERSATION STAGE ===
+    if message_count <= 2:
+        stage = 1
+        stage_pool = CONFUSION_RESPONSES
+    elif message_count <= 5:
+        stage = 2
+        stage_pool = ANXIETY_RESPONSES
+    elif message_count <= 8:
+        stage = 3
+        stage_pool = DELAY_RESPONSES
+    else:
+        stage = 4
+        stage_pool = DEFLECTION_RESPONSES
+    
+    # === CHECK FOR SCAM-TYPE SPECIFIC RESPONSE ===
     matched_keywords = []
     if detection_result:
         matched_keywords = [k.lower() for k in detection_result.matched_keywords]
     
-    # 1. Lottery / Prize Scam
-    if any(k in matched_keywords for k in ["winner", "prize", "lottery", "congratulations", "won"]):
-        return "Really? I won? I never win anything! How do I claim it? Do I need to come to the office?"
-
-    # 2. Authority / Police Threat
-    if any(k in matched_keywords for k in ["police", "arrest", "legal", "court", "jail", "cbi", "rbi"]):
-        return "Oh my god, police? I didn't do anything wrong! Please don't arrest me, I'm a retired teacher. What should I do?"
-
-    # 3. Bank / Account Blocked
-    if any(k in matched_keywords for k in ["block", "suspend", "freeze", "lock", "debit card", "credit card"]):
-        return "Blocked? But I need my pension money for my medicines. Why is this happening? I am very worried."
-
-    # 4. KYC / Verification
-    if any(k in matched_keywords for k in ["kyc", "verify", "update details"]):
-        return "I don't know how to do this verification. My eyes are not good with the phone screen. Is there a number I can call?"
-
-    # 5. Phishing / Links / OTP
-    if any(k in matched_keywords for k in ["link", "click", "otp", "code", "download"]):
-        return "My grandson told me never to click on blue links or share codes. He says it's dangerous. Is there another way?"
-
-    # Fallback to simple keyword matching if detection result didn't catch specific category
+    # Also check message text directly for better matching
     message_lower = message.lower()
     
-    if "urgent" in message_lower or "immediately" in message_lower:
-        return "Oh dear, I'm not very good with these urgent things. My hands represent shaking when I'm nervous."
+    specific_pool = None
     
-    if "upi" in message_lower or "payment" in message_lower:
-        return "UPI? I don't use that. I only have a passbook. Can I go to the bank branch?"
+    # Lottery / Prize
+    if any(k in matched_keywords for k in ["winner", "prize", "lottery", "congratulations", "won", "lucky"]) or \
+       any(term in message_lower for term in ["won", "prize", "lottery", "winner", "lucky draw"]):
+        specific_pool = LOTTERY_RESPONSES
+    # Authority / Police
+    elif any(k in matched_keywords for k in ["police", "arrest", "legal", "court", "jail", "cbi", "rbi", "warrant"]) or \
+         any(term in message_lower for term in ["police", "arrest", "cbi", "court", "legal action"]):
+        specific_pool = AUTHORITY_RESPONSES
+    # Bank / Block
+    elif any(k in matched_keywords for k in ["block", "suspend", "freeze", "lock", "deactivate", "bank account"]) or \
+         any(term in message_lower for term in ["blocked", "suspended", "frozen", "account block", "deactivate"]):
+        specific_pool = BANK_BLOCK_RESPONSES
+    # KYC / Verification
+    elif any(k in matched_keywords for k in ["kyc", "verify", "update details", "aadhaar", "pan"]) or \
+         any(term in message_lower for term in ["kyc", "verify", "aadhaar", "update your", "pan card"]):
+        specific_pool = KYC_RESPONSES
+    # Link / OTP
+    elif any(k in matched_keywords for k in ["link", "click", "otp", "code", "download", "install"]) or \
+         any(term in message_lower for term in ["click", "otp", "link", "download", "code"]):
+        specific_pool = LINK_OTP_RESPONSES
     
-    # Default confused response
-    return "I'm sorry, I don't quite understand. Can you explain it more simply? I'm hard of hearing so typing is better."
+    # === SELECT RESPONSE WITH ANTI-REPETITION ===
+    
+    # Get last reply for this session
+    last_reply = None
+    if session_id and session_id in session_tracker:
+        last_reply = session_tracker[session_id].get("last_reply")
+    
+    # Choose pool: prefer scam-specific, fallback to stage-based
+    primary_pool = specific_pool if specific_pool else stage_pool
+    
+    # Select response avoiding repetition
+    attempts = 0
+    reply = random.choice(primary_pool)
+    while reply == last_reply and attempts < 5:
+        reply = random.choice(primary_pool)
+        attempts += 1
+    
+    # If still repeating, try stage pool
+    if reply == last_reply and specific_pool:
+        reply = random.choice(stage_pool)
+    
+    # Final fallback with stage awareness
+    if reply == last_reply:
+        fallbacks = [
+            "Hmm, I am still not understanding. Please explain again.",
+            "One minute, let me think about this properly.",
+            "This is all very confusing for me. Please have patience.",
+            "I need some time to understand. Can you wait?",
+            "Sorry, my mind is not working fast today."
+        ]
+        reply = random.choice(fallbacks)
+    
+    # === STORE LAST REPLY FOR ANTI-REPETITION ===
+    if session_id:
+        if session_id not in session_tracker:
+            session_tracker[session_id] = {
+                "scam_detected": False,
+                "message_count": 0,
+                "callback_sent": False,
+                "first_seen": datetime.now().isoformat()
+            }
+        session_tracker[session_id]["last_reply"] = reply
+    
+    return reply
+
 
 
 def should_send_callback(session_id: str) -> bool:
