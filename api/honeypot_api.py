@@ -21,6 +21,15 @@ from agent.controller import ConversationController, Strategy
 from agent.memory import MemoryManager, MessageRole
 from backend.services.extraction import IntelligenceExtractor
 from config.settings import settings
+
+# Import LLM generator (with fallback if not available)
+try:
+    from api.llm_generator import generate_llm_reply_sync
+    LLM_AVAILABLE = True
+except ImportError:
+    LLM_AVAILABLE = False
+    generate_llm_reply_sync = None
+
 import os
 
 router = APIRouter(prefix="/api", tags=["honeypot"])
@@ -281,13 +290,32 @@ async def honeypot_endpoint(
         
         # Generate stage-aware, non-repetitive response
         message_count = len(request.conversationHistory) + 1
-        agent_reply = generate_believable_response(
-            scammer_message, 
-            analysis, 
-            detection_result,
-            session_id=request.sessionId,
-            message_count=message_count
-        )
+        
+        # Try LLM generation first, fallback to rule-based
+        agent_reply = None
+        
+        if LLM_AVAILABLE and settings.llm_api_key:
+            try:
+                agent_reply = generate_llm_reply_sync(
+                    scammer_message,
+                    request.conversationHistory,
+                    message_count,
+                    session_id=request.sessionId
+                )
+                if agent_reply:
+                    print(f"[LLM] Generated: {agent_reply[:50]}...")
+            except Exception as e:
+                print(f"[LLM] Generation failed: {e}")
+        
+        # Fallback to rule-based response if LLM fails
+        if not agent_reply:
+            agent_reply = generate_believable_response(
+                scammer_message, 
+                analysis, 
+                detection_result,
+                session_id=request.sessionId,
+                message_count=message_count
+            )
         
         # Track session for callback
         update_session_tracker(request.sessionId, True, message_count)
