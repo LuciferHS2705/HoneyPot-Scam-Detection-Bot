@@ -22,13 +22,13 @@ from agent.memory import MemoryManager, MessageRole
 from backend.services.extraction import IntelligenceExtractor
 from config.settings import settings
 
-# Import LLM generator (with fallback if not available)
+# Import LLM generator (async function)
 try:
-    from api.llm_generator import generate_llm_reply_sync
+    from api.llm_generator import generate_llm_reply
     LLM_AVAILABLE = True
 except ImportError:
     LLM_AVAILABLE = False
-    generate_llm_reply_sync = None
+    generate_llm_reply = None
 
 import os
 
@@ -296,14 +296,13 @@ async def honeypot_endpoint(
         
         if LLM_AVAILABLE and settings.llm_api_key:
             try:
-                agent_reply = generate_llm_reply_sync(
+                # Await the async LLM generator
+                agent_reply = await generate_llm_reply(
                     scammer_message,
                     request.conversationHistory,
                     message_count,
                     session_id=request.sessionId
                 )
-                if agent_reply:
-                    print(f"[LLM] Generated: {agent_reply[:50]}...")
             except Exception as e:
                 print(f"[LLM] Generation failed: {e}")
         

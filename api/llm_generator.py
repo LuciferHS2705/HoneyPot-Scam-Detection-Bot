@@ -3,6 +3,8 @@ Gemini LLM Response Generator for Honeypot API
 
 Generates natural, varied responses using Google's Gemini API
 while maintaining persona consistency and safety constraints.
+
+FULLY ASYNC - No sync wrappers or nested event loops.
 """
 
 import asyncio
@@ -114,21 +116,55 @@ def build_conversation_context(conversation_history: list, scammer_message: str)
     return "\n".join(context_lines)
 
 
-# === GEMINI API CALL ===
+# === MAIN ASYNC GENERATOR FUNCTION ===
 
-async def call_gemini_api(prompt: str, stage: str) -> Optional[str]:
-    """Call Gemini API with timeout and error handling."""
+async def generate_llm_reply(
+    scammer_message: str,
+    conversation_history: list,
+    message_count: int,
+    session_id: str = None
+) -> Optional[str]:
+    """
+    Generate a natural response using Gemini LLM (fully async).
+    
+    Args:
+        scammer_message: Current message from scammer
+        conversation_history: List of previous messages
+        message_count: Total messages exchanged (determines stage)
+        session_id: For tracking (optional)
+    
+    Returns:
+        Generated reply text, or None if generation fails
+    """
     if not GEMINI_AVAILABLE:
+        print("[LLM] Gemini library not available")
         return None
     
     if not settings.llm_api_key:
+        print("[LLM] No API key configured")
         return None
     
     try:
         # Configure Gemini
         genai.configure(api_key=settings.llm_api_key)
         
-        # Use the model from settings
+        # Determine conversation stage
+        stage = get_conversation_stage(message_count)
+        
+        # Build context
+        context = build_conversation_context(conversation_history, scammer_message)
+        
+        # Build prompt
+        prompt = f"""Conversation so far:
+{context}
+
+Generate your reply as the elderly customer. Remember:
+- Stage: {stage}  
+- Keep it to 1-2 sentences
+- Sound natural and emotional
+- Do NOT share any codes or numbers"""
+        
+        # Use the model from settings with system instruction
         model = genai.GenerativeModel(
             model_name=settings.llm_model,
             system_instruction=HONEYPOT_SYSTEM_PROMPT.format(stage=stage)
@@ -141,175 +177,36 @@ async def call_gemini_api(prompt: str, stage: str) -> Optional[str]:
             "max_output_tokens": 60,
         }
         
-        # Call API with timeout
+        # Call Gemini async API with timeout
         response = await asyncio.wait_for(
-            asyncio.to_thread(
-                model.generate_content,
+            model.generate_content_async(
                 prompt,
                 generation_config=generation_config
             ),
             timeout=5.0
         )
         
-        if response and response.text:
-            return response.text.strip()
+        if not response or not response.text:
+            print("[LLM] Empty response from Gemini")
+            return None
         
-        return None
+        reply = response.text.strip().strip('"').strip("'")
+        
+        # Safety check
+        if not is_response_safe(reply):
+            print(f"[LLM] Unsafe response blocked: {reply[:50]}...")
+            return None
+        
+        # Limit length
+        if len(reply) > 200:
+            reply = reply[:200].rsplit(' ', 1)[0] + "..."
+        
+        print(f"[LLM] Generated: {reply[:60]}...")
+        return reply
         
     except asyncio.TimeoutError:
-        print("[LLM] Gemini API timeout")
+        print("[LLM] Gemini API timeout (5s)")
         return None
     except Exception as e:
         print(f"[LLM] Gemini API error: {e}")
-        return None
-
-
-# === MAIN GENERATOR FUNCTION ===
-
-async def generate_llm_reply(
-    scammer_message: str,
-    conversation_history: list,
-    message_count: int,
-    session_id: str = None
-) -> Optional[str]:
-    """
-    Generate a natural response using Gemini LLM.
-    
-    Args:
-        scammer_message: Current message from scammer
-        conversation_history: List of previous messages
-        message_count: Total messages exchanged (determines stage)
-        session_id: For tracking (optional)
-    
-    Returns:
-        Generated reply text, or None if generation fails
-    """
-    # Determine conversation stage
-    stage = get_conversation_stage(message_count)
-    
-    # Build context
-    context = build_conversation_context(conversation_history, scammer_message)
-    
-    # Build prompt
-    prompt = f"""Conversation so far:
-{context}
-
-Generate your reply as the elderly customer. Remember:
-- Stage: {stage}  
-- Keep it to 1-2 sentences
-- Sound natural and emotional
-- Do NOT share any codes or numbers"""
-    
-    # Call Gemini
-    response = await call_gemini_api(prompt, stage)
-    
-    if response is None:
-        return None
-    
-    # Safety check
-    if not is_response_safe(response):
-        print(f"[LLM] Unsafe response blocked: {response[:50]}...")
-        return None
-    
-    # Clean up response
-    response = response.strip().strip('"').strip("'")
-    
-    # Limit length
-    if len(response) > 200:
-        response = response[:200].rsplit(' ', 1)[0] + "..."
-    
-    return response
-
-
-# === SYNCHRONOUS WRAPPER ===
-
-def generate_llm_reply_sync(
-    scammer_message: str,
-    conversation_history: list,
-    message_count: int,
-    session_id: str = None
-) -> Optional[str]:
-    """
-    Synchronous wrapper for generate_llm_reply.
-    Works in both sync and async contexts.
-    """
-    import concurrent.futures
-    
-    def _run_in_thread():
-        """Run the sync Gemini call in a separate thread."""
-        if not GEMINI_AVAILABLE:
-            return None
-        
-        if not settings.llm_api_key:
-            return None
-        
-        try:
-            # Configure Gemini
-            genai.configure(api_key=settings.llm_api_key)
-            
-            # Determine stage
-            stage = get_conversation_stage(message_count)
-            
-            # Build context
-            context = build_conversation_context(conversation_history, scammer_message)
-            
-            # Build prompt
-            prompt = f"""Conversation so far:
-{context}
-
-Generate your reply as the elderly customer. Remember:
-- Stage: {stage}  
-- Keep it to 1-2 sentences
-- Sound natural and emotional
-- Do NOT share any codes or numbers"""
-            
-            # Use the model from settings
-            model = genai.GenerativeModel(
-                model_name=settings.llm_model,
-                system_instruction=HONEYPOT_SYSTEM_PROMPT.format(stage=stage)
-            )
-            
-            # Set generation config for short responses
-            generation_config = {
-                "temperature": 0.9,
-                "top_p": 0.95,
-                "max_output_tokens": 60,
-            }
-            
-            # Call API synchronously
-            response = model.generate_content(
-                prompt,
-                generation_config=generation_config
-            )
-            
-            if response and response.text:
-                reply = response.text.strip().strip('"').strip("'")
-                
-                # Safety check
-                if not is_response_safe(reply):
-                    print(f"[LLM] Unsafe response blocked: {reply[:50]}...")
-                    return None
-                
-                # Limit length
-                if len(reply) > 200:
-                    reply = reply[:200].rsplit(' ', 1)[0] + "..."
-                
-                return reply
-            
-            return None
-            
-        except Exception as e:
-            print(f"[LLM] Gemini API error: {e}")
-            return None
-    
-    try:
-        # Run in a separate thread with timeout
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            future = executor.submit(_run_in_thread)
-            return future.result(timeout=5.0)
-    except concurrent.futures.TimeoutError:
-        print("[LLM] Gemini API timeout")
-        return None
-    except Exception as e:
-        print(f"[LLM] Thread execution error: {e}")
         return None
