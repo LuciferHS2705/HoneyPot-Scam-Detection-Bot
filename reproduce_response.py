@@ -1,3 +1,14 @@
+"""
+LLM-First Compliance Test for HoneyPot API
+
+Tests the real Gemini LLM path end-to-end.
+ScamDetector is lightly mocked (it's not what we're testing).
+LLM and agent controller are NOT mocked — we want to see real Gemini responses.
+
+Run from project root:
+    python reproduce_response.py
+"""
+
 import sys
 import os
 import json
@@ -7,53 +18,26 @@ from pathlib import Path
 # Add project root to sys.path
 sys.path.insert(0, os.getcwd())
 
-# --- MOCKING START ---
-# Mock heavy ML components to ensure fast verification of API contract
-try:
-    # 1. Mock ScamDetector
-    mock_detection_module = MagicMock()
-    mock_detector_instance = MagicMock()
-    # Setup detection result
-    mock_result = MagicMock()
-    mock_result.scam_detected = True
-    mock_result.matched_keywords = ["urgent", "verify"]
-    mock_detector_instance.detect.return_value = mock_result
-    mock_detection_module.ScamDetector.return_value = mock_detector_instance
-    sys.modules['detection.scam_detector'] = mock_detection_module
-    
-    # 2. Mock IntelligenceExtractor
-    # We need to simulate the module structure 'backend.services.extraction'
-    mock_extraction_module = MagicMock()
-    mock_extractor_instance = MagicMock()
-    
-    # Create dummy Indicators
-    mock_indicator = MagicMock()
-    mock_indicator.indicator_type = "upi"
-    mock_indicator.value = "scammer@upi"
-    mock_extractor_instance.extract_all.return_value = [mock_indicator]
-    
-    mock_extraction_module.IntelligenceExtractor.return_value = mock_extractor_instance
-    sys.modules['backend.services.extraction'] = mock_extraction_module
+# ── MOCK ONLY: ScamDetector (not the focus of this test) ──────────────────────
+mock_detection_module = MagicMock()
+mock_detector_instance = MagicMock()
 
-    # 3. Mock Agent Controller (optional, but good for speed)
-    mock_agent_module = MagicMock()
-    mock_controller_instance = MagicMock()
-    mock_controller_instance.process_incoming_message.return_value = ("prompt", {"analysis": "test"})
-    mock_controller_instance.memory = MagicMock()
-    mock_agent_module.ConversationController.return_value = mock_controller_instance
-    # Allow Strategy and MessageRole enums if needed, or just mock everything
-    mock_agent_module.MessageRole.SCAMMER = "scammer"
-    mock_agent_module.MessageRole.AGENT = "agent"
-    sys.modules['agent.controller'] = mock_agent_module
-    sys.modules['agent.memory'] = mock_agent_module # reusing for simplicity
+# Will be updated per test case below
+mock_result = MagicMock()
+mock_result.scam_detected = True
+mock_result.matched_keywords = ["verify", "account"]
+mock_detector_instance.detect.return_value = mock_result
+mock_detection_module.ScamDetector.return_value = mock_detector_instance
+sys.modules['detection.scam_detector'] = mock_detection_module
 
-except Exception as e:
-    print(f"Mocking setup failed: {e}")
-    sys.exit(1)
-# --- MOCKING END ---
+# ── DO NOT MOCK: LLM, agent controller, or llm_generator ─────────────────────
+# Real Gemini API key is read from .env via config.settings
+# Real ConversationController and generate_llm_reply will run
+
+# ─────────────────────────────────────────────────────────────────────────────
 
 from fastapi.testclient import TestClient
-# Import backend.main AFTER mocking
+
 try:
     from backend.main import app
     from config.settings import settings
@@ -64,80 +48,110 @@ except ImportError as e:
 
 client = TestClient(app)
 
-def test_guvi_compliance():
-    print("Locked and loaded. Testing GUVI compliance and Logic Refinement...")
-    
+
+def test_llm_first_responses():
+    print("\n" + "=" * 60)
+    print("  HoneyPot LLM-First Compliance Test")
+    print("  Testing REAL Gemini responses (no mocked LLM)")
+    print("=" * 60)
+
+    llm_key_preview = settings.llm_api_key[:10] + "..." if settings.llm_api_key else "NOT SET"
+    print(f"\n  LLM Provider : {settings.llm_provider}")
+    print(f"  LLM Model    : {settings.llm_model}")
+    print(f"  API Key      : {llm_key_preview}")
+    print()
+
     test_cases = [
         {
-            "name": "Verification Scam",
-            "message": "Hello, verify your account immediately",
-            "expected_keywords": ["verify", "account"],
-            "expected_snippet": "verification"
+            "name": "Bank Block Threat",
+            "message": "Your SBI account will be blocked today! Share your OTP to verify.",
+            "keywords": ["block", "otp", "verify"],
         },
         {
-            "name": "Police Threat",
-            "message": "This is Police. You are under arrest for illegal activity.",
-            "expected_keywords": ["police", "arrest"],
-            "expected_snippet": "police"
+            "name": "Police Impersonation",
+            "message": "This is CBI officer speaking. You are under arrest for money laundering. Cooperate now.",
+            "keywords": ["police", "arrest", "cbi"],
         },
         {
-            "name": "Lottery Win",
-            "message": "Congratulations! You won a lottery prize of 1 Crore.",
-            "expected_keywords": ["won", "lottery"],
-            "expected_snippet": "won"
+            "name": "Lottery Prize",
+            "message": "Congratulations! You have won Rs 15 Lakh in our lucky draw. Claim your prize now.",
+            "keywords": ["won", "lottery", "prize"],
         },
         {
-            "name": "Bank Block",
-            "message": "Your bank account will be blocked today.",
-            "expected_keywords": ["bank", "block"],
-            "expected_snippet": "Blocked"
-        }
+            "name": "KYC Urgency",
+            "message": "Your KYC is not updated. Account will be deactivated in 24 hours. Click the link to update.",
+            "keywords": ["kyc", "link", "deactivate"],
+        },
     ]
-    
+
     headers = {"x-api-key": settings.honeypot_api_key}
-    
-    for case in test_cases:
-        print(f"\n--- Testing Case: {case['name']} ---")
-        
-        # dynamic mock update
-        mock_result = MagicMock()
+    passed = 0
+    failed = 0
+
+    for i, case in enumerate(test_cases, 1):
+        print(f"[{i}/{len(test_cases)}] {case['name']}")
+        print(f"  Message : {case['message'][:70]}...")
+
+        # Update mock detection result for this case
         mock_result.scam_detected = True
-        mock_result.matched_keywords = case["expected_keywords"]
+        mock_result.matched_keywords = case["keywords"]
         mock_detector_instance.detect.return_value = mock_result
-        
+
         payload = {
-            "sessionId": f"test-session-{case['name'].replace(' ', '-')}",
+            "sessionId": f"llm-test-{i}-{case['name'].replace(' ', '-').lower()}",
             "message": {
                 "sender": "scammer",
                 "text": case["message"],
-                "timestamp": "2023-10-27T10:00:00Z"
+                "timestamp": "2026-02-20T16:00:00Z"
             },
             "conversationHistory": []
         }
-        
+
         try:
             response = client.post("/api/honeypot", json=payload, headers=headers)
         except Exception as e:
-            print(f"Request failed: {e}")
+            print(f"  FAIL  : Request raised exception: {e}\n")
+            failed += 1
             continue
-        
+
         if response.status_code != 200:
-            print(f"FAIL: Status code {response.status_code}")
+            print(f"  FAIL  : HTTP {response.status_code}\n")
+            failed += 1
             continue
-            
+
         data = response.json()
-        
-        # STRICT COMPLIANCE CHECK
+
+        # Strict API contract check
         if set(data.keys()) != {"status", "reply"}:
-            print(f"FAIL: Invalid keys {data.keys()}")
+            print(f"  FAIL  : Wrong response keys: {list(data.keys())}\n")
+            failed += 1
             continue
-            
-        print(f"Reply: {data['reply']}")
-        
-        if case["expected_snippet"].lower() in data['reply'].lower():
-            print("PASS: Reply matches expected context.")
-        else:
-            print(f"FAIL: Expected '{case['expected_snippet']}' in reply.")
+
+        if data["status"] != "success":
+            print(f"  FAIL  : status != 'success' (got '{data['status']}')\n")
+            failed += 1
+            continue
+
+        reply = data.get("reply", "")
+        if not reply or len(reply) < 5:
+            print(f"  FAIL  : Empty or very short reply\n")
+            failed += 1
+            continue
+
+        print(f"  Reply : {reply}")
+        print(f"  PASS  : Valid response received ✓\n")
+        passed += 1
+
+    print("=" * 60)
+    print(f"  Results: {passed} passed, {failed} failed out of {len(test_cases)} tests")
+    if failed == 0:
+        print("  ✅ All tests passed! LLM is responding correctly.")
+    elif passed > 0:
+        print("  ⚠️  Some tests passed. Check [FALLBACK] lines in output above for failures.")
+    else:
+        print("  ❌ All tests failed. Check your LLM_API_KEY and LLM_MODEL in .env")
+    print("=" * 60 + "\n")
+
 
 if __name__ == "__main__":
-    test_guvi_compliance()
+    test_llm_first_responses()

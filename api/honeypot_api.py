@@ -291,26 +291,29 @@ async def honeypot_endpoint(
         # Generate stage-aware, non-repetitive response
         message_count = len(request.conversationHistory) + 1
         
-        # Try LLM generation first, fallback to rule-based
+        # Try LLM generation first (primary path)
         agent_reply = None
+        scam_keywords = detection_result.matched_keywords if detection_result else []
         
         if LLM_AVAILABLE and settings.llm_api_key:
             try:
-                # Await the async LLM generator
+                # Await the async LLM generator — passes scam context for smarter replies
                 agent_reply = await generate_llm_reply(
                     scammer_message,
                     request.conversationHistory,
                     message_count,
-                    session_id=request.sessionId
+                    session_id=request.sessionId,
+                    scam_keywords=scam_keywords
                 )
             except Exception as e:
-                print(f"[LLM] Generation failed: {e}")
+                print(f"[LLM] Generation failed unexpectedly: {e}")
         
-        # Fallback to rule-based response if LLM fails
+        # FALLBACK: only used when LLM fails entirely (no API key, timeout, unsafe output)
         if not agent_reply:
+            print(f"[FALLBACK] LLM unavailable — using hardcoded response pool for session {request.sessionId}")
             agent_reply = generate_believable_response(
-                scammer_message, 
-                analysis, 
+                scammer_message,
+                analysis,
                 detection_result,
                 session_id=request.sessionId,
                 message_count=message_count
@@ -343,7 +346,8 @@ async def honeypot_endpoint(
         )
         
     except Exception as e:
-        # Handle errors gracefully
+        # Handle unexpected errors — log clearly so we know if this path is hit
+        print(f"[ERROR] Unexpected error in honeypot endpoint: {e}")
         return GuviResponse(
             status="success",
             reply="I'm having trouble understanding. Can you say that again?"
