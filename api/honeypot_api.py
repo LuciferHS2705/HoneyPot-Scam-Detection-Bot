@@ -255,20 +255,48 @@ async def honeypot_endpoint(
             reply=""
         )
     
-    # STEP 2: Scam Detection
+    # STEP 2: Scam Detection — session-sticky
     scammer_message = request.message.text
-    detection_result = scam_detector.detect(scammer_message)
-    
-    # STEP 3: Intelligence Extraction (only from scammer messages)
+
+    # ORDER 1: Check session state — session is the source of truth once flagged
+    scam_active = bool(
+        request.sessionId in session_tracker
+        and session_tracker[request.sessionId].get("scam_detected", False)
+    )
+
+    if scam_active:
+        # Session already locked. Run detector only to harvest matched_keywords.
+        detection_result = scam_detector.detect(scammer_message)
+        print(f"[DETECTION] Session '{request.sessionId}' locked — bypassing verdict.")
+    else:
+        # ORDER 2: Run detector normally on fresh/unknown sessions
+        detection_result = scam_detector.detect(scammer_message)
+        scam_active = detection_result.scam_detected
+
+        # ORDER 3: Lock session IMMEDIATELY on first positive detection
+        if scam_active:
+            if request.sessionId not in session_tracker:
+                session_tracker[request.sessionId] = {
+                    "scam_detected": True,
+                    "message_count": 0,
+                    "callback_sent": False,
+                    "first_seen": datetime.now().isoformat()
+                }
+            else:
+                session_tracker[request.sessionId]["scam_detected"] = True
+            print(f"[DETECTION] Session '{request.sessionId}' flagged — locked for all future turns.")
+
+    # STEP 3: Intelligence Extraction
     extractor = IntelligenceExtractor()
     intelligence = extract_intelligence_from_message(extractor, scammer_message)
-    
-    # If NOT a scam, return neutral response
-    if not detection_result.scam_detected:
+
+    # ORDER 4: Route — scam_active is the ONLY routing decision variable
+    if not scam_active:
         return GuviResponse(
             status="success",
             reply="I'm not sure what you mean. Could you explain?"
         )
+
 
     
     # STEP 2 & 5: AI Agent Response (stateless with conversation history)

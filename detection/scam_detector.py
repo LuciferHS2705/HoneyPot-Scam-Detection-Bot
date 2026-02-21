@@ -83,6 +83,38 @@ class ScamDetector:
         "provide information",
         "send otp",
         "share otp",
+        "otp",
+        
+        # Legal / authority threat keywords
+        "arrest",
+        "arrested",
+        "arrest warrant",
+        "warrant",
+        "cbi",
+        "fir",
+        "case registered",
+        "case against",
+        "money laundering",
+        "legal notice",
+        "cyber crime",
+        "aadhaar",
+        "flagged",
+        
+        # Money transfer keywords
+        "transfer",
+        "transfer amount",
+        "send money",
+        "deposit",
+        "pay now",
+        "payment required",
+        
+        # Cooperation pressure
+        "cooperate",
+        "cooperation",
+        "non-cooperation",
+        "section 420",
+        "ipc",
+        "recording this call",
     ]
     
     # Additional suspicious patterns
